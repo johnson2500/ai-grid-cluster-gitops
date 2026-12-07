@@ -1,13 +1,14 @@
-# Lab: expose hub Perses so a remote provider-console BFF (OSAC UI / other
-# cluster) can reach it. In-cluster .svc URLs only work when BFF and Perses
-# share a cluster DNS.
+# Optional OpenShift Route for Perses (reencrypt). Useful for same-cluster or
+# clients that *can* reach hub ingress. Off-cluster OSAC BFFs blocked on
+# HostNetwork ingress should use perses-lb + bastion forward instead
+# (docs/lab/durable-perses-access.md).
 #
-# Apply on ACM hub (.46 / sno-01.workerbm1):
+# Host is left empty so the router assigns <name>-<namespace>.<apps domain>.
+# To set a host explicitly at apply time (not in git):
 #   oc apply -f docs/lab/manifests/perses-route.yaml
-#
-# Put this in the *remote* console Helm values / OSAC UI:
-#   console.perses.url: https://perses-openshift-cluster-observability-operator.apps.sno-01.workerbm1.example.com
-#   console.perses.project: redhat-ods-monitoring
+#   oc -n openshift-cluster-observability-operator patch route perses --type merge \
+#     -p "{\"spec\":{\"host\":\"<desired-host>\"}}"
+# Then inject destinationCACertificate via apply-perses-route.sh.
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
@@ -19,7 +20,6 @@ metadata:
   annotations:
     haproxy.router.openshift.io/timeout: 60s
 spec:
-  host: perses-openshift-cluster-observability-operator.apps.sno-01.workerbm1.example.com
   to:
     kind: Service
     name: perses

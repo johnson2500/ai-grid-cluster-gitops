@@ -1,0 +1,31 @@
+# MetalLB (or any LoadBalancer) front for hub Perses.
+# Prefer this over HostNetwork Routes when the client is off-cluster: map the
+# Perses Service DNS name (cert SAN) to the allocated EXTERNAL-IP via hostAliases
+# or a bastion TCP forward — see docs/lab/durable-perses-access.md.
+#
+# Apply (hub kubeconfig):
+#   oc apply -f docs/lab/manifests/perses-lb-service.yaml
+# Discover VIP (do not commit it):
+#   oc -n openshift-cluster-observability-operator get svc perses-lb \
+#     -o jsonpath='{.status.loadBalancer.ingress[0].ip}{"\n"}'
+apiVersion: v1
+kind: Service
+metadata:
+  name: perses-lb
+  namespace: openshift-cluster-observability-operator
+  labels:
+    app.kubernetes.io/name: perses
+    ai-grid.lab/source: lab-perses-enable
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/created-by: controller-manager
+    app.kubernetes.io/instance: perses
+    app.kubernetes.io/managed-by: perses-operator
+    app.kubernetes.io/name: perses
+    app.kubernetes.io/part-of: perses-operator
+  ports:
+    - name: https
+      port: 443
+      protocol: TCP
+      targetPort: 8080

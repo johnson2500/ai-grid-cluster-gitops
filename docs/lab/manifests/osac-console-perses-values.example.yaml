@@ -1,0 +1,32 @@
+# Example Helm values for a *remote* provider-console (OSAC UI / off-hub BFF)
+# that reaches hub Perses via MetalLB VIP or bastion TCP forward.
+#
+# Replace every <PLACEHOLDER>. Do not commit filled lab values.
+# Requires provider-console chart support for:
+#   console.perses.serverName, console.perses.caBundleConfigMapName,
+#   console.hostAliases
+# (see accompanying provider-console PR).
+#
+# Discover live values (hub):
+#   PERSES_SVC=$(oc get svc perses -n openshift-cluster-observability-operator \
+#     -o jsonpath='{.metadata.name}.{.metadata.namespace}.svc')
+#   PERSES_LB_IP=$(oc get svc perses-lb -n openshift-cluster-observability-operator \
+#     -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
+#   # or bastion LISTEN_ADDR / LISTEN_PORT from /etc/ai-grid/perses-bastion-forward.env
+
+console:
+  # Map the Perses Service DNS name (TLS SAN) to an IP the BFF can route to.
+  hostAliases:
+    - ip: "<PERSES_REACHABLE_IP>"   # MetalLB VIP, or bastion LISTEN_ADDR
+      hostnames:
+        - "<PERSES_SERVICE_DNS>"    # e.g. perses.<ns>.svc
+
+  perses:
+    # Use the Service DNS name in the URL so SNI matches the serving cert.
+    # Append :<LISTEN_PORT> when dialing a bastion forward (not 443).
+    url: "https://<PERSES_SERVICE_DNS>"           # or https://<PERSES_SERVICE_DNS>:<LISTEN_PORT>
+    project: "<PERSES_PROJECT>"                   # usually the dashboards namespace
+    serverName: "<PERSES_SERVICE_DNS>"            # same as URL host; required if URL used an IP
+    caFile: /etc/ai-grid/hub-perses-ca/ca.crt
+    caBundleConfigMapName: hub-perses-ca
+    caBundleKey: ca.crt

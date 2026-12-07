@@ -9,9 +9,8 @@
 # Apply:
 #   oc apply -f docs/lab/manifests/coo-perses-monitoring.yaml
 #
-# Console already points at:
-#   PERSES_URL=https://perses.openshift-cluster-observability-operator.svc:8080
-#   PERSES_PROJECT=redhat-ods-monitoring
+# In-cluster console: console.perses.url = https://perses.<this-ns>.svc:8080
+# Off-cluster OSAC: see docs/lab/durable-perses-access.md (LoadBalancer + optional bastion).
 ---
 apiVersion: v1
 kind: Namespace

@@ -1,0 +1,17 @@
+# systemd unit template for a bastion TCP forward to hub Perses (MetalLB VIP).
+# Install with apply-perses-bastion-forward.sh — never commit a filled EnvironmentFile.
+# EnvironmentFile vars are expanded by bash in ExecStart (systemd does not expand them in the argv itself).
+[Unit]
+Description=Bastion TCP forward to hub Perses LoadBalancer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/ai-grid/perses-bastion-forward.env
+ExecStart=/bin/bash -c 'exec /usr/bin/ncat -l "$$LISTEN_ADDR" "$$LISTEN_PORT" --keep-open --sh-exec "/usr/bin/ncat $$UPSTREAM_ADDR $$UPSTREAM_PORT"'
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
