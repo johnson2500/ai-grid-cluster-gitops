@@ -93,8 +93,9 @@ oauthhost=$(soc get route oauth-openshift -n openshift-authentication -o jsonpat
 cur_uris=$(api "$base/clients/$cid" | jq -c .redirectUris)
 for i in "${!idp_names[@]}"; do
   callback="https://$oauthhost/oauth2callback/${idp_names[$i]}"
-  # -c: old jq (RHEL 8) rejects multi-line --argjson values.
-  new_uris=$(jq -c --argjson cur "$cur_uris" --arg cb "$callback" 'if ($cur | index($cb)) then $cur else $cur + [$cb] end')
+  # -c: old jq (RHEL 8) rejects multi-line --argjson values. any(): index()
+  # is substring search, not array membership.
+  new_uris=$(jq -c --argjson cur "$cur_uris" --arg cb "$callback" 'if ($cur | any(. == $cb)) then $cur else $cur + [$cb] end')
   [[ "$new_uris" == "$cur_uris" ]] || { cur_uris=$new_uris; log "keycloak: $client redirectUris += $callback"; }
 done
 jq -n --argjson uris "$cur_uris" '{redirectUris: $uris}' \
