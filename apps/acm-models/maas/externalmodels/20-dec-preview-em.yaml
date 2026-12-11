@@ -1,0 +1,33 @@
+# dec-preview (OSAC-7903 lab): a second catalog entry over the same grid-provider
+# `dec` backend, to demonstrate tenant subscription visibility end-to-end: a new
+# model + a subscription owned by the portal users' group shows up in the rh-ai
+# portal model list on the next sync, without touching the serving side.
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: dec-preview
+  namespace: models-as-a-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  externalProviderRefs:
+    - apiFormat: openai-chat
+      path: /v1/chat/completions
+      ref:
+        name: grid-provider
+      # Same backend as the `dec` model; the distinct metadata name is what
+      # the catalog and the subscriptions key on.
+      targetModel: dec
+      weight: 1
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+  name: dec-preview
+  namespace: models-as-a-service
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: dec-preview

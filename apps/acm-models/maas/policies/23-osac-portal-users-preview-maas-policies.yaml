@@ -1,0 +1,48 @@
+# dec-preview subscription (OSAC-7903 lab): a second, separately-visible
+# subscription for the rh-ai portal tenant users (Group ai-grid-users — the
+# OpenShift-side identity the maas-ui BFF forwards). Granted dec-preview only,
+# so the portal shows it as its own subscription entry next to
+# osac-portal-users, mirroring the tenant-pair pattern in the 20-* files.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: osac-portal-users-preview
+  namespace: models-as-a-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenants
+    maas.opendatahub.io/retain-api-keys-on-delete: "true"
+    openshift.io/display-name: osac-portal-users-preview
+spec:
+  modelRefs:
+    - name: dec-preview
+      namespace: models-as-a-service
+      tokenRateLimits:
+        - limit: 1000
+          window: 1h
+  organization:
+    id: shared
+  owner:
+    groups:
+      - name: ai-grid-users
+  priority: 10
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: osac-portal-users-preview
+  namespace: models-as-a-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenants
+    openshift.io/display-name: osac-portal-users-preview
+  labels:
+    ai-grid/subscription: osac-portal-users-preview
+spec:
+  modelRefs:
+    - name: dec-preview
+      namespace: models-as-a-service
+  subjects:
+    groups:
+      - name: ai-grid-users
+    users: []
