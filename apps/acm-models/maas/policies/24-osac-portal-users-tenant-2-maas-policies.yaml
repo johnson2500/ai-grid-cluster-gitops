@@ -15,7 +15,10 @@ metadata:
   name: ai-grid-users-tenant-2
   annotations:
     ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenant2-users
-users: []
+users:
+  # bob from grid-tenant-2-idp, brokered through the osac realm (name comes
+  # from the preferred_username claim; created by the IdP on first login)
+  - bob
 ---
 apiVersion: maas.opendatahub.io/v1alpha1
 kind: MaaSSubscription
