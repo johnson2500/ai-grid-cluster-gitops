@@ -17,7 +17,8 @@
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
       "redirectUris": [
-        "${KEYCLOAK_PUBLIC_URL}/realms/saas/broker/grid-tenant-1/endpoint"
+        "${KEYCLOAK_PUBLIC_URL}/realms/saas/broker/grid-tenant-1/endpoint",
+        "${KEYCLOAK_PUBLIC_URL}/realms/osac/broker/grid-tenant-1-idp/endpoint"
       ],
       "attributes": {
         "post.logout.redirect.uris": "${KEYCLOAK_PUBLIC_URL}/realms/saas/broker/grid-tenant-1/endpoint/logout_response"

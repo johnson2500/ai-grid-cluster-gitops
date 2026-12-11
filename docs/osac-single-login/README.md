@@ -65,6 +65,41 @@ often `maas-db`).
 | `verify-hub-federation.sh` | Checks IdP / binding / BFF callback on OAuthClient |
 | `bff-hub-oauth-config.sh` | Emit `HUB_OAUTH_*` env from live hub state |
 | `bff-hub-oauth-secret.sh` | Apply Secret for `console.hubOAuth.existingSecret` |
+| `spoke-portal-oauth.sh` | Ingress-spoke (rh-ai portal) IdP wiring; see below |
+
+### Spoke portal OAuth (rh-ai tenant login, OSAC-7903 lab)
+
+The rh-ai portal (`maas-portal` / `maas-ui` BFF, `--auth-method=user_token`)
+authenticates against the **spoke's OpenShift OAuth**, not the Keycloak
+`maas-osac` client (that path only serves the `maas.apps` consumer portal).
+Tenant users therefore need the spoke itself federated to Keycloak:
+
+```
+portal → spoke OAuth (client data-science) → IdP `osac`
+       → keycloak realm osac (kc_idp_hint) → broker grid-tenant-1-idp → tenant login
+       → /oauth2callback/osac → portal session (OpenShift identity)
+```
+
+`spoke-portal-oauth.sh` (rerunnable, keeps existing secrets) creates the
+OpenID IdP `osac` with `extraAuthorizeParameters.kc_idp_hint=<broker>` — the
+broker is `hideOnLogin` (organization-linked) and the realm's identity-first
+routing is not active for this client, so the hint is what makes the provider
+hop land on the tenant login page instead of a dead-end password form. It also
+adds the break-glass HTPasswd IdP `lab-admin` (two IdPs are required for the
+provider-selection page to render), the `openshift-config` trust material
+(ConfigMap `keycloak-maas-db-ca` from the hub ingress serving chain, Secret
+`osac-oidc-client-secret` from the `openshift-oauth-osac` client), the
+`lab-admin-cluster-admin` ClusterRoleBinding, and the spoke callback in the
+Keycloak client's `redirectUris` (the `keycloak-redirect-uris` CronJob manages
+only `tenant-demo`).
+
+Entitlement: the BFF forwards the OpenShift identity, so `/v1/models` matches
+OpenShift groups, not Keycloak claims. Membership comes from the OCP Group
+created by the `osac` IdP login plus
+`apps/acm-models/maas/policies/22-osac-portal-users-maas-policies.yaml`
+(Group `ai-grid-users` + `MaaSSubscription`/`MaaSAuthPolicy`
+`osac-portal-users`).
+
 
 ### Lab (stand-in realm on the hub)
 
