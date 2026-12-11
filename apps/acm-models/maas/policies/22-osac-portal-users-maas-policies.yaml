@@ -34,7 +34,6 @@ metadata:
     maas.opendatahub.io/retain-api-keys-on-delete: "true"
     openshift.io/display-name: osac-portal-users
 spec:
-  displayName: osac tenant portal users
   modelRefs:
     - name: dec
       namespace: models-as-a-service
