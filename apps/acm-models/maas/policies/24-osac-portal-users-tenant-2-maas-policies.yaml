@@ -1,0 +1,62 @@
+# Tenant-2 portal users (OSAC-7903 lab): the rh-ai portal identity for users of
+# grid-tenant-2-idp, brokered through the osac realm via the sno-02 OAuth IdP
+# `osac-tenant-2` (kc_idp_hint=grid-tenant-2-idp). Deliberately a DISTINCT
+# catalog from tenant-1 (22-): this group sees facebook-opt-125m only, so the
+# portal demonstrates per-tenant entitlement separation — alice (tenant-1)
+# sees dec + dec-preview + facebook-opt-125m, bob (tenant-2) sees this one.
+#
+# The Group starts empty by design: the user name is the OpenShift user the
+# `osac-tenant-2` identity provider creates via mappingMethod: claim, which is
+# only knowable after the tenant user's first portal login (preferred_username
+# claim from the brokered tenant realm, a UUID). Add it here after first login.
+apiVersion: user.openshift.io/v1
+kind: Group
+metadata:
+  name: ai-grid-users-tenant-2
+  annotations:
+    ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenant2-users
+users: []
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: osac-portal-users-tenant-2
+  namespace: models-as-a-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenant2-users
+    maas.opendatahub.io/retain-api-keys-on-delete: "true"
+    openshift.io/display-name: osac-portal-users-tenant-2
+spec:
+  modelRefs:
+    - name: facebook-opt-125m
+      namespace: models-as-a-service
+      tokenRateLimits:
+        - limit: 1000
+          window: 1m
+  organization:
+    id: shared
+  owner:
+    groups:
+      - name: ai-grid-users-tenant-2
+  priority: 10
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: osac-portal-users-tenant-2
+  namespace: models-as-a-service
+  annotations:
+    argocd.argoproj.io/sync-wave: "4"
+    ai-grid.lab/purpose: rh-ai-portal-osac-keycloak-tenant2-users
+    openshift.io/display-name: osac-portal-users-tenant-2
+  labels:
+    ai-grid/subscription: osac-portal-users-tenant-2
+spec:
+  modelRefs:
+    - name: facebook-opt-125m
+      namespace: models-as-a-service
+  subjects:
+    groups:
+      - name: ai-grid-users-tenant-2
+    users: []

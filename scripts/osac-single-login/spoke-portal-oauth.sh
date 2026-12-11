@@ -4,38 +4,54 @@
 # (maas-portal / maas-ui BFF) through the brokered tenant IdP — what the lab did
 # by hand on sno-02:
 #
-#   1. OAuth IdP `osac` (type OpenID; this OCP accepts legacy `OpenID`, not `OIDC`)
-#      against https://<keycloak>/realms/osac, with
-#      extraAuthorizeParameters kc_idp_hint=<broker> so the authorize hop skips
-#      the osac realm's dead-end password form (the tenant broker is
-#      hideOnLogin: organization identity-first is not active for this client).
+#   1. One OAuth IdP per tenant (type OpenID; this OCP accepts legacy `OpenID`,
+#      not `OIDC`) against https://<keycloak>/realms/osac, each with
+#      extraAuthorizeParameters kc_idp_hint=<broker> so its authorize hop skips
+#      the osac realm's dead-end password form and lands directly on the
+#      tenant's login page (the tenant brokers are hideOnLogin: organization
+#      identity-first is not active for this client). Two tenants ship by
+#      default: provider `osac` → broker grid-tenant-1-idp, provider
+#      `osac-tenant-2` → broker grid-tenant-2-idp; override with
+#      OSAC_TENANT_IDPS="name=broker[,name=broker...]".
 #   2. HTPasswd IdP `lab-admin` (cluster-admin break-glass). A single IdP renders
-#      a dead-end password form, so two IdPs are the minimum for provider
+#      a dead-end password form, so a second IdP is the minimum for provider
 #      selection to render at all.
 #   3. openshift-config trust material: ConfigMap keycloak-maas-db-ca (the hub
 #      ingress serving chain: router-certs-default leaf + ingress-operator CA)
-#      and Secret osac-oidc-client-secret (keycloak client openshift-oauth-osac).
-#   4. Keycloak side, idempotent: the client's redirectUris gain the spoke
-#      callback https://<oauth-host>/oauth2callback/osac. The
+#      and Secret osac-oidc-client-secret (keycloak client openshift-oauth-osac,
+#      shared by every tenant IdP).
+#   4. Keycloak side, idempotent: the client's redirectUris gain each spoke
+#      callback https://<oauth-host>/oauth2callback/<idp-name>. The
 #      keycloak-redirect-uris CronJob only manages `tenant-demo`; this client is
-#      ours to keep.
+#      ours to keep. The tenant brokers themselves must already exist in the
+#      osac realm (mirroring grid-tenant-1-idp; create via the Keycloak admin
+#      API like the lab did — see docs/osac-single-login/README.md).
 #
 # Safe to rerun; existing Secrets/ConfigMaps keep their values (so the
 # lab-admin password and the client secret survive). Models entitlement for the
 # OpenShift-side identity is granted by
-# apps/acm-models/maas/policies/22-osac-portal-users-maas-policies.yaml (the
+# apps/acm-models/maas/policies/2[234]-*-maas-policies.yaml (the
 # maas-ui BFF forwards OpenShift identity, not the Keycloak token).
 #
 # HUB_KUBECONFIG must reach the AI Grid hub (Keycloak admin Secret
 # keycloak-secrets in KEYCLOAK_NS); SPOKE_KUBECONFIG the ingress spoke.
 # KEYCLOAK_NS (default maas-db: the lab mimic), KEYCLOAK_ROUTE (default
-# keycloak-maas-db), KC_IDP_HINT (default grid-tenant-1-idp),
+# keycloak-maas-db), OSAC_TENANT_IDPS (default
+# "osac=grid-tenant-1-idp,osac-tenant-2=grid-tenant-2-idp"),
 # LAB_ADMIN_PASSWORD (default: random; printed once on first creation).
 source "$(dirname "$0")/lib.sh"
 ns=${KEYCLOAK_NS:-maas-db}
 kc_route=${KEYCLOAK_ROUTE:-keycloak-maas-db}
-idp=osac realm=osac client=openshift-oauth-osac
-hint=${KC_IDP_HINT:-grid-tenant-1-idp}
+realm=osac client=openshift-oauth-osac
+tenant_idps=${OSAC_TENANT_IDPS:-osac=grid-tenant-1-idp,osac-tenant-2=grid-tenant-2-idp}
+[[ $tenant_idps == *=* ]] || die "OSAC_TENANT_IDPS must be name=broker pairs, comma-separated"
+idp_names=() idp_hints=()
+IFS=',' read -r -a _pairs <<< "$tenant_idps"
+for p in "${_pairs[@]}"; do
+  name=${p%%=*} hint=${p#*=}
+  [[ -n $name && -n $hint && $name != "$p" ]] || die "bad OSAC_TENANT_IDPS entry: $p (want name=broker)"
+  idp_names+=("$name") idp_hints+=("$hint")
+done
 
 spoke_kubeconfig() {
   [[ -n ${SPOKE_KUBECONFIG:-} ]] || die "set SPOKE_KUBECONFIG to the ingress spoke (rh-ai portal)"
@@ -65,11 +81,14 @@ kcs=$(api "$base/clients/$cid/client-secret" | jq -r .value)
 
 oauthhost=$(soc get route oauth-openshift -n openshift-authentication -o jsonpath='{.spec.host}')
 [[ -n $oauthhost ]] || die "route oauth-openshift missing on the spoke: not an OpenShift cluster?"
-callback="https://$oauthhost/oauth2callback/$idp"
-api "$base/clients/$cid" | jq --arg cb "$callback" \
-  'if (.redirectUris | index($cb)) then . else .redirectUris += [$cb] end' \
+cur_uris=$(api "$base/clients/$cid" | jq .redirectUris)
+for i in "${!idp_names[@]}"; do
+  callback="https://$oauthhost/oauth2callback/${idp_names[$i]}"
+  new_uris=$(jq --argjson cur "$cur_uris" --arg cb "$callback" 'if ($cur | index($cb)) then $cur else $cur + [$cb] end')
+  [[ "$new_uris" == "$cur_uris" ]] || { cur_uris=$new_uris; log "keycloak: $client redirectUris += $callback"; }
+done
+jq -n --argjson uris "$cur_uris" '{redirectUris: $uris}' \
   | api -X PUT "$base/clients/$cid" --data-binary @- >/dev/null
-log "keycloak: $client redirectUris include $callback"
 
 # --- spoke side: trust material, credentials, OAuth CR ----------------------
 # Client secret: keep an existing one (OpenShift IdP references it by name).
@@ -119,18 +138,13 @@ if ! soc get clusterrolebinding lab-admin-cluster-admin >/dev/null 2>&1; then
   log "spoke: cluster-admin bound to user lab-admin"
 fi
 
-# OAuth CR: two IdPs (osac + lab-admin). The full spec is applied, so reruns are
-# idempotent but any hand-added provider is replaced.
-soc apply -f - >/dev/null <<EOF
-apiVersion: config.openshift.io/v1
-kind: OAuth
-metadata:
-  name: cluster
-  annotations:
-    ai-grid.lab/purpose: rh-ai-portal-tenant-login
-spec:
-  identityProviders:
-    - name: osac
+# OAuth CR: one IdP per tenant plus lab-admin. The full spec is applied, so
+# reruns are idempotent but any hand-added provider is replaced — every IdP
+# must be listed in OSAC_TENANT_IDPS or it is dropped.
+idp_yaml=$(mktemp)
+for i in "${!idp_names[@]}"; do
+  cat >> "$idp_yaml" <<EOF
+    - name: ${idp_names[$i]}
       mappingMethod: claim
       type: OpenID
       openID:
@@ -141,7 +155,7 @@ spec:
         ca:
           name: keycloak-maas-db-ca
         extraAuthorizeParameters:
-          kc_idp_hint: $hint
+          kc_idp_hint: ${idp_hints[$i]}
         claims:
           preferredUsername:
             - preferred_username
@@ -149,6 +163,18 @@ spec:
             - name
           email:
             - email
+EOF
+done
+soc apply -f - >/dev/null <<EOF
+apiVersion: config.openshift.io/v1
+kind: OAuth
+metadata:
+  name: cluster
+  annotations:
+    ai-grid.lab/purpose: rh-ai-portal-tenant-login
+spec:
+  identityProviders:
+$(cat "$idp_yaml")
     - name: lab-admin
       mappingMethod: claim
       type: HTPasswd
@@ -156,7 +182,8 @@ spec:
         fileData:
           name: lab-admin-htpasswd
 EOF
-log "spoke: OAuth CR applied (osac + lab-admin)"
+rm -f "$idp_yaml"
+log "spoke: OAuth CR applied (${idp_names[*]} + lab-admin)"
 
 # The operator regenerates the oauth server config from the CR but does not
 # always roll the pods for every field (extraAuthorizeParameters hit this), so
@@ -171,9 +198,13 @@ fi
 soc rollout status deploy/oauth-openshift -n openshift-authentication --timeout=5m >/dev/null
 soc wait --for=jsonpath='{.status.readyReplicas}'=1 deploy/oauth-openshift -n openshift-authentication --timeout=5m
 
-# Verify the chain: authorize with idp=osac must 302 to keycloak carrying the hint.
-probe=$(curl -ksS -o /dev/null -w '%{redirect_url}' \
-  "https://$oauthhost/oauth/authorize?approval_prompt=force&client_id=data-science&idp=$idp&redirect_uri=https%3A%2F%2Frh-ai.apps.sno-02.workerbm1.example.com%2Foauth2%2Fcallback&response_type=code&scope=user%3Afull&state=probe")
-[[ $probe == *"kc_idp_hint="* ]] || die "authorize idp=$idp did not redirect to keycloak with kc_idp_hint (got: ${probe:-none})"
-log "OK: $idp authorize redirects to keycloak with kc_idp_hint=$hint"
-log "done. portal login: https://<portal>/maas-portal/maas/keys-and-subs → provider osac → $hint login page"
+# Verify every chain: authorize with idp=<name> must 302 to keycloak carrying
+# that tenant's hint.
+for i in "${!idp_names[@]}"; do
+  name=${idp_names[$i]} hint=${idp_hints[$i]}
+  probe=$(curl -ksS -o /dev/null -w '%{redirect_url}' \
+    "https://$oauthhost/oauth/authorize?approval_prompt=force&client_id=data-science&idp=$name&redirect_uri=https%3A%2F%2Frh-ai.apps.sno-02.workerbm1.example.com%2Foauth2%2Fcallback&response_type=code&scope=user%3Afull&state=probe")
+  [[ $probe == *"kc_idp_hint=$hint"* ]] || die "authorize idp=$name did not redirect to keycloak with kc_idp_hint=$hint (got: ${probe:-none})"
+  log "OK: $name authorize redirects to keycloak with kc_idp_hint=$hint"
+done
+log "done. portal login: https://<portal>/maas-portal/maas/keys-and-subs → provider per tenant → tenant login page"

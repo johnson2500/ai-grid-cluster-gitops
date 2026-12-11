@@ -75,9 +75,9 @@ authenticates against the **spoke's OpenShift OAuth**, not the Keycloak
 Tenant users therefore need the spoke itself federated to Keycloak:
 
 ```
-portal → spoke OAuth (client data-science) → IdP `osac`
-       → keycloak realm osac (kc_idp_hint) → broker grid-tenant-1-idp → tenant login
-       → /oauth2callback/osac → portal session (OpenShift identity)
+portal → spoke OAuth (client data-science) → IdP `osac` (tenant-1) / `osac-tenant-2` (tenant-2)
+       → keycloak realm osac (kc_idp_hint per IdP) → broker grid-tenant-{1,2}-idp → tenant login
+       → /oauth2callback/<idp> → portal session (OpenShift identity)
 ```
 
 `spoke-portal-oauth.sh` (rerunnable, keeps existing secrets) creates the
@@ -100,6 +100,28 @@ created by the `osac` IdP login plus
 (Group `ai-grid-users` + `MaaSSubscription`/`MaaSAuthPolicy`
 `osac-portal-users`, plus the `dec-preview` entry in
 `23-osac-portal-users-preview-maas-policies.yaml`).
+
+### Multi-tenant login (tenant-2 and beyond)
+
+Per-tenant login needs four pieces, one per tenant:
+
+1. **A broker in the `osac` realm** (Identity Provider instance, type `oidc`)
+   mirroring `grid-tenant-1-idp`: same shape, tenant realm's URLs, `saas-broker`
+   client + that realm's secret, `hideOnLogin: true`, `syncMode: FORCE`. The
+   tenant realm's `saas-broker` must already trust the osac broker endpoint
+   redirect (the `grid-tenant-*-idp-realm.json` files ship both).
+2. **A spoke OAuth IdP** whose `kc_idp_hint` names the broker — one provider
+   per tenant on the login page. `spoke-portal-oauth.sh` takes these from
+   `OSAC_TENANT_IDPS="name=broker[,name=broker...]"` (default
+   `osac=grid-tenant-1-idp,osac-tenant-2=grid-tenant-2-idp`); it adds each
+   `/oauth2callback/<idp>` to the keycloak client and applies the full OAuth CR
+   spec — an IdP missing from the list is dropped.
+3. **An OCP Group + policies file** for the tenant's portal users
+   (`24-osac-portal-users-tenant-2-maas-policies.yaml` is the template). The
+   Group starts empty; the claim-mapped UUID user name is only knowable after
+   the tenant user's first login, so add it then.
+4. **Tenant user credentials** in the tenant realm (reset via the admin API,
+   verify with an `admin-cli` password grant).
 
 ### Spoke portal login: troubleshooting (OSAC-7903 lab findings)
 
