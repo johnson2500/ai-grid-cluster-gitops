@@ -59,7 +59,10 @@ spoke_kubeconfig() {
 }
 soc() { oc --kubeconfig "$(spoke_kubeconfig)" "$@"; }
 require() { command -v "$1" >/dev/null || die "missing dependency: $1"; }
-require jq; require openssl; require htpasswd
+require jq; require openssl
+# htpasswd is only needed to mint the break-glass secret; existing installs
+# keep theirs, so don't hard-fail reruns on hosts without the binary.
+command -v htpasswd >/dev/null || log "note: htpasswd not found — fine unless lab-admin-htpasswd must be created"
 
 # --- hub side: issuer, admin API, client secret, redirect URI ---------------
 hoc get route "$kc_route" -n $ns >/dev/null 2>&1 || die "route $kc_route not found in $ns (set KEYCLOAK_ROUTE)"
@@ -120,6 +123,7 @@ fi
 # Break-glass cluster-admin via HTPasswd. Keeps an existing secret; prints the
 # password only when it first creates it. htpasswd -B = bcrypt.
 if ! soc get secret lab-admin-htpasswd -n openshift-config >/dev/null 2>&1; then
+  command -v htpasswd >/dev/null || die "secret lab-admin-htpasswd missing and htpasswd not installed — create it elsewhere (htpasswd -bnB) or install httpd-tools"
   pw=${LAB_ADMIN_PASSWORD:-$(openssl rand -base64 18 | tr -d '=+/' | cut -c1-20)}
   HASH=$(htpasswd -bnB lab-admin "$pw" | tr -d '\n') jq -n \
     '{apiVersion:"v1", kind:"Secret", type:"Opaque",
