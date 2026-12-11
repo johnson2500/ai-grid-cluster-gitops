@@ -98,7 +98,61 @@ OpenShift groups, not Keycloak claims. Membership comes from the OCP Group
 created by the `osac` IdP login plus
 `apps/acm-models/maas/policies/22-osac-portal-users-maas-policies.yaml`
 (Group `ai-grid-users` + `MaaSSubscription`/`MaaSAuthPolicy`
-`osac-portal-users`).
+`osac-portal-users`, plus the `dec-preview` entry in
+`23-osac-portal-users-preview-maas-policies.yaml`).
+
+### Spoke portal login: troubleshooting (OSAC-7903 lab findings)
+
+Symptom: the portal login **rejects valid tenant credentials** on the
+keycloak form. Check which form is actually rejecting first — the address
+bar (and page title) name the realm:
+
+- `…/realms/grid-tenant-1-idp/…` — "Sign in to **grid-tenant-1-idp**":
+  the tenant realm; tenant users' credentials belong here.
+- `…/realms/osac/…` — "Sign in to **osac**": the hub stand-in realm.
+  Tenant users do **not** exist here, so valid tenant credentials fail with
+  "Invalid username or password" — the credentials are fine, the form is
+  wrong.
+
+The usual cause of landing on the bare `osac` form is a **stale keycloak
+session cookie** (e.g. from logins before an OAuth pod roll or realm
+change): the browser resumes an old auth session instead of following
+`kc_idp_hint` into the tenant broker. Fix: retry in a fresh private window
+or clear cookies for the keycloak host. If a truly fresh session still
+lands on the `osac` form, the hint is not being sent — check the OAuth CR's
+`extraAuthorizeParameters` and that `oauth-openshift` rolled after it was
+set (the operator does not always roll for that field).
+
+Server-side checks (no browser needed):
+
+- **Tenant password**: password-grant against the tenant realm with
+  `admin-cli` (it has direct access grants; `saas-broker` does not):
+  `curl -sk -d grant_type=password -d client_id=admin-cli -d username=alice
+  --data-urlencode "password=…" "$KC/realms/grid-tenant-1-idp/protocol/openid-connect/token"`
+- **Full browser flow**: walk the authorize hop with a cookie jar —
+  `oauth/authorize?…idp=osac` → keycloak (303, sets session cookies) →
+  `broker/grid-tenant-1-idp/login` (303 with cookies, 400 without them —
+  that 400 is expected for a cookie-less probe) → tenant login form → POST
+  credentials → 302 back to `broker/…/endpoint` with a code.
+- **Break-glass HTPasswd**: fetch `secret/lab-admin-htpasswd`
+  (openshift-config) and run `htpasswd -vb <file> lab-admin <password>`.
+
+### maas-api entitlement probes (header path)
+
+The rh-ai BFF injects identity headers; maas-api's `/v1/models` check can be
+reproduced in-cluster against the maas-api pod (`localhost:8443`):
+
+- an `Authorization` header must be **present** (any non-empty value passes
+  the existence check; `Bearer sk-oai-…` API keys additionally require an
+  `X-Maas-Subscription` header),
+- `X-MaaS-Group` must be a **JSON array** (`["ai-grid-users"]`) or
+  Authorino's bracket-wrapped form (`[ai-grid-users]`) — a bare group name
+  is rejected; error `refId`s 001/002/003 mean empty username / missing
+  group header / unparseable group header respectively.
+
+A user seeing zero models has no subscription matching their **OpenShift**
+groups (not keycloak claims) — grant via the `ai-grid-users` Group and the
+`osac-portal-users(-preview)` policies above.
 
 
 ### Lab (stand-in realm on the hub)
