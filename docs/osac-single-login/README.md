@@ -174,8 +174,10 @@ Per-tenant login needs four pieces, one per tenant:
    `OSAC_TENANT_IDPS="name[=broker][,...]"` (default
    `osac=grid-tenant-1-idp,osac-tenant-2=grid-tenant-2-idp`). A broker adds
    `kc_idp_hint`; a bare name uses the OSAC realm's local login form. The script
-   adds each `/oauth2callback/<idp>` to the Keycloak client and applies the full
-   OAuth CR spec — an IdP missing from the list is dropped.
+   adds each `/oauth2callback/<idp>` to the Keycloak client and merges its IdPs
+   into the spoke's existing OAuth CR — IdPs the script manages are replaced in
+   place, everything else is preserved (set `OSAC_PRUNE_IDPS=1` to drop
+   unmanaged IdPs instead).
 3. **An OCP Group + policies file** for the tenant's portal users
    (`24-osac-portal-users-tenant-2-maas-policies.yaml` is the template). The
    Group starts empty; the claim-mapped UUID user name is only knowable after

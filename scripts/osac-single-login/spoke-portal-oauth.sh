@@ -24,7 +24,10 @@
 #      API like the lab did — see docs/osac-single-login/README.md).
 #
 # Safe to rerun; the OSAC client secret and CA bundle are refreshed from the
-# selected Keycloak, while the lab-admin password is preserved. Models entitlement for the
+# selected Keycloak, while the lab-admin password is preserved. IdPs the script
+# does not manage are preserved too: only the OSAC_TENANT_IDPS entries and
+# lab-admin are written, merged into the spoke's existing identityProviders
+# list (set OSAC_PRUNE_IDPS=1 to drop everything else instead). Models entitlement for the
 # OpenShift-side identity is granted by
 # apps/acm-models/maas/policies/2[234]-*-maas-policies.yaml (the
 # maas-ui BFF forwards OpenShift identity, not the Keycloak token).
@@ -173,64 +176,44 @@ elif (( ${#idp_names[@]} < 2 )); then
   die "lab-admin is unavailable; configure at least two OSAC tenant IdPs"
 fi
 
-# OAuth CR: one IdP per tenant plus optional lab-admin. The full spec is applied, so
-# reruns are idempotent but any hand-added provider is replaced — every IdP
-# must be listed in OSAC_TENANT_IDPS or it is dropped.
-idp_yaml=$(mktemp)
+# OAuth CR: one IdP per tenant plus optional lab-admin. Managed IdPs are merged
+# into the spoke's existing identityProviders list: IdPs this script owns (the
+# OSAC_TENANT_IDPS names plus lab-admin) are replaced in place, anything else
+# already on the cluster is preserved. Set OSAC_PRUNE_IDPS=1 to restore the
+# legacy replace-all behavior (drop every IdP not listed here).
+prune_idps=${OSAC_PRUNE_IDPS:-0}
+managed_names=$(printf '%s\n' "${idp_names[@]}")
+if [[ $lab_admin_enabled == true ]]; then managed_names+=$'\nlab-admin'; fi
+new_idps=()
 for i in "${!idp_names[@]}"; do
-  cat >> "$idp_yaml" <<EOF
-    - name: ${idp_names[$i]}
-      mappingMethod: claim
-      type: OpenID
-      openID:
-        issuer: $issuer
-        clientID: $client
-        clientSecret:
-          name: osac-oidc-client-secret
-        ca:
-          name: osac-keycloak-ca
-EOF
-  if [[ -n ${idp_hints[$i]} ]]; then
-    cat >> "$idp_yaml" <<EOF
-        extraAuthorizeParameters:
-          kc_idp_hint: ${idp_hints[$i]}
-EOF
-  fi
-  cat >> "$idp_yaml" <<EOF
-        claims:
-          preferredUsername:
-            - preferred_username
-          name:
-            - name
-          email:
-            - email
-EOF
+  new_idps+=("$(jq -cn --arg name "${idp_names[$i]}" --arg issuer "$issuer" \
+    --arg client "$client" --arg hint "${idp_hints[$i]}" '
+    {name:$name, mappingMethod:"claim", type:"OpenID",
+     openID:({issuer:$issuer, clientID:$client,
+              clientSecret:{name:"osac-oidc-client-secret"},
+              ca:{name:"osac-keycloak-ca"},
+              claims:{preferredUsername:["preferred_username"],
+                      name:["name"], email:["email"]}}
+            + (if $hint == "" then {} else {extraAuthorizeParameters:{"kc_idp_hint":$hint}} end))}')")
 done
 if [[ $lab_admin_enabled == true ]]; then
-  cat >> "$idp_yaml" <<EOF
-    - name: lab-admin
-      mappingMethod: claim
-      type: HTPasswd
-      htpasswd:
-        fileData:
-          name: lab-admin-htpasswd
-EOF
+  new_idps+=('{"name":"lab-admin","mappingMethod":"claim","type":"HTPasswd","htpasswd":{"fileData":{"name":"lab-admin-htpasswd"}}}')
 fi
-soc apply -f - >/dev/null <<EOF
-apiVersion: config.openshift.io/v1
-kind: OAuth
-metadata:
-  name: cluster
-  annotations:
-    ai-grid.lab/purpose: rh-ai-portal-tenant-login
-spec:
-  identityProviders:
-$(cat "$idp_yaml")
-EOF
-rm -f "$idp_yaml"
+if [[ $prune_idps == 1 ]]; then
+  kept_idps='[]'
+else
+  kept_idps=$(soc get oauth cluster -o json | jq --argjson managed "$(printf '%s' "$managed_names" | jq -Rsc 'split("\n")')" \
+    '[.spec.identityProviders // [] | .[] | select(.name as $n | $managed | index($n) | not)]')
+fi
+merged_idps=$(jq -cn --argjson keep "$kept_idps" --argjson add "$(printf '%s\n' "${new_idps[@]}" | jq -sc '.')" '$keep + $add')
+if [[ $prune_idps != 1 ]]; then
+  preserved=$(printf '%s' "$kept_idps" | jq -r 'if length == 0 then "none" else [.[].name] | join(", ") end')
+  log "spoke: preserving pre-existing IdPs not managed by this script: $preserved"
+fi
+soc patch oauth cluster --type=merge -p "{\"spec\":{\"identityProviders\":$merged_idps}}" >/dev/null
 applied_idps=${idp_names[*]}
 if [[ $lab_admin_enabled == true ]]; then applied_idps+=" lab-admin"; fi
-log "spoke: OAuth CR applied ($applied_idps)"
+log "spoke: OAuth CR updated (managed: $applied_idps)"
 
 # The operator regenerates the oauth server config from the CR but does not
 # always roll the pods for every field (extraAuthorizeParameters hit this), so
